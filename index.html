@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flightlab</title>
+<meta name="claude:search" content="A three-dimensional flight simulator that runs in the browser. Take off, fly and land a twin-engine airliner around a mountainous island with an ocean, a city and two airports, from a working flight deck or outside cameras. Race through sky gates, land in a storm, and review or replay landings. Change the weather and time of day, use an autopilot, and switch on force arrows and airflow to see how lift works. Full-screen scenery with black, white and blue instruments. Also called a flight sim or airplane game.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&display=swap">
+<style>
+:root{color-scheme:dark;--ink:#fff;--soft:#c3cdd7;--blue:#4da6ff;--glass:rgba(9,14,20,.62);--line:rgba(255,255,255,.16)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;overflow:hidden;background:#0a1420;color:var(--ink);font:16px/1.45 Archivo,Arial,sans-serif;overscroll-behavior:none;-webkit-user-select:none;user-select:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;touch-action:manipulation}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#view,#view canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:0}
+.g{position:fixed;background:var(--glass);border:1px solid var(--line);border-radius:14px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+</style>
+</head>
+<body data-view="orbit">
+<div id="view"></div>
+<style>
+#window{position:fixed;inset:0;pointer-events:none;display:none;overflow:hidden}
+[data-view=wing] #window{display:block}
+#window::before{content:"";position:absolute;left:50%;top:50%;width:min(86vw,118vh);height:min(94vh,130vw);transform:translate(-50%,-50%);border-radius:32%/38%;box-shadow:inset 0 0 0 10px #aeb4b9,inset 0 0 30px 14px rgba(0,0,0,.45),0 0 0 14px #dfe2e4,0 0 0 17px #b9bec2,0 0 0 200vmax #d3d7da}
+#load{position:fixed;inset:0;display:grid;place-items:center;background:linear-gradient(#17406f,#7fa6c8);font-size:18px;z-index:9}
+</style>
+<div id="window"></div>
+<div id="load">Building the island…</div>
+
+<style>
+.hud{opacity:0;pointer-events:none;transition:opacity .4s}
+.flying .hud{opacity:1;pointer-events:auto}.flying.clean .hud{opacity:0;pointer-events:none}
+#coach{top:16px;left:50%;transform:translateX(-50%);padding:10px 18px;font-weight:600;font-size:17px;text-align:center;width:max-content;max-width:min(560px,calc(100vw - 260px))}
+#coach:not(.on){display:none}
+#toast{position:fixed;left:50%;top:84px;transform:translateX(-50%);font-weight:600;font-size:16px;text-shadow:0 1px 8px #000a,0 0 2px #000;opacity:0;transition:opacity .3s;pointer-events:none;text-align:center;width:max-content;max-width:90vw}
+#toast.on{opacity:1}
+#bar{top:14px;right:14px;display:flex;padding:3px}
+#bar button{height:42px;padding:0 13px;border-radius:11px;font-size:15px;font-weight:500}
+#bar button:hover{background:rgba(255,255,255,.12)}
+#hudF{left:16px;bottom:16px;width:clamp(200px,33vh,320px);aspect-ratio:1;border-radius:16px;overflow:hidden}
+#hudM{right:16px;bottom:16px;width:clamp(150px,22vh,215px);aspect-ratio:1;border-radius:50%}
+[data-view=wing] #hudF,[data-view=cockpit] #hudF,[data-view=cockpit] #hudM,[data-view=cockpit] #status{display:none}
+#status{left:calc(28px + clamp(200px,33vh,320px));bottom:16px;padding:12px 16px 12px 14px;display:flex;gap:14px;font-size:15px}
+#status dl{margin:0;display:grid;grid-template-columns:auto auto;gap:2px 14px}#status dt{color:var(--soft)}#status dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums;min-width:58px}
+[data-view=wing] #status{left:16px}
+.gauge{width:9px;border-radius:5px;background:rgba(255,255,255,.18);position:relative;overflow:hidden}.gauge i{position:absolute;inset:auto 0 0;background:var(--blue);height:0}
+</style>
+<div id="coach" class="g hud" role="status"></div>
+<div id="toast" role="status"></div>
+<div id="bar" class="g hud">
+  <button data-act="view" title="Change camera (C)"><span id="viewName">Chase</span></button>
+  <button data-act="auto" title="Autopilot (Z)">Autopilot</button>
+  <button data-act="lab" title="Forces and airflow (L)">Flight Lab</button>
+  <button data-act="menu" title="Pause (P)">Menu</button>
+</div>
+<canvas id="hudF" class="g hud" aria-label="Flight instruments"></canvas>
+<canvas id="hudM" class="g hud" aria-label="Navigation map"></canvas>
+<div id="status" class="g hud">
+  <div class="gauge"><i id="thrBar"></i></div>
+  <dl><dt>Throttle</dt><dd id="stT">0%</dd><dt>Gear</dt><dd id="stG">Down</dd><dt>Flaps</dt><dd id="stF">Up</dd><dt>Brakes</dt><dd id="stB">Off</dd></dl>
+</div>
+
+<style>
+.panel{left:16px;padding:14px 16px;width:272px;font-size:15px}
+.panel h2{margin:0 0 8px;font-size:17px;font-weight:700}
+#labP{top:16px}#autoP{top:16px;left:auto;right:14px;top:74px}
+#curve{width:100%;display:block;margin:4px 0 6px}
+#labP label{display:inline-flex;gap:7px;align-items:center;margin-right:14px;min-height:32px;cursor:pointer}
+input[type=checkbox]{width:18px;height:18px;accent-color:var(--blue);margin:0}
+#labP dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px}#labP dt{color:var(--soft)}#labP dd{margin:0;text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+#labP p{margin:9px 0 0;font-size:13px;color:var(--soft)}
+.ap{display:grid;grid-template-columns:1fr 40px 92px 40px;align-items:center;gap:4px;margin-top:4px}.ap b{text-align:center;font-variant-numeric:tabular-nums}
+.ap button{height:40px;border:1px solid var(--line);border-radius:9px;font-size:20px;line-height:1}.ap button:hover{background:rgba(255,255,255,.14)}
+</style>
+<section id="labP" class="g hud panel" hidden>
+  <h2>Flight Lab</h2>
+  <label><input type="checkbox" id="tForces">Forces</label><label><input type="checkbox" id="tAir">Airflow</label>
+  <canvas id="curve" width="480" height="230" aria-label="Lift against angle of attack"></canvas>
+  <dl><dt>Angle of attack</dt><dd id="labAlpha"></dd><dt>Lift</dt><dd id="labLift"></dd><dt>Thrust</dt><dd id="labThrust"></dd><dt>Drag</dt><dd id="labDrag"></dd></dl>
+  <p>The curve shows lift growing with angle of attack until the wing stalls. Physics are simplified, airflow is illustrative, and thrust and drag arrows are drawn longer than scale.</p>
+</section>
+<section id="autoP" class="g hud panel" hidden>
+  <h2>Autopilot</h2>
+  <div class="ap"><span>Heading</span><button data-ap="hdg,-10" aria-label="Turn 10 degrees left">−</button><b id="apH"></b><button data-ap="hdg,10" aria-label="Turn 10 degrees right">+</button></div>
+  <div class="ap"><span>Altitude</span><button data-ap="alt,-500" aria-label="Lower by 500 feet">−</button><b id="apA"></b><button data-ap="alt,500" aria-label="Raise by 500 feet">+</button></div>
+  <div class="ap"><span>Speed</span><button data-ap="spd,-10" aria-label="Slower by 10 knots">−</button><b id="apS"></b><button data-ap="spd,10" aria-label="Faster by 10 knots">+</button></div>
+</section>
+
+<style>
+.touch{display:none}
+@media (pointer:coarse){
+  .touch{display:block}#status{display:none}
+  #stick{right:18px;bottom:18px;width:132px;height:132px;border-radius:50%;touch-action:none}
+  #nub{position:absolute;inset:36px;border-radius:50%;background:rgba(255,255,255,.75)}
+  #thr{left:18px;bottom:18px;width:54px;height:176px;touch-action:none;overflow:hidden}#thr i{position:absolute;inset:auto 0 0;background:rgba(77,166,255,.65)}#thr span{position:absolute;inset:auto 0 8px;text-align:center;font-size:13px;font-weight:600}
+  #tb{left:84px;bottom:18px;display:grid;gap:7px;background:none;border:0;backdrop-filter:none;-webkit-backdrop-filter:none}#tb button{height:39px;padding:0 12px;border-radius:10px;background:var(--glass);border:1px solid var(--line);font-size:14px;font-weight:600}
+  #hudF{bottom:auto;top:128px;left:12px;transform:none;width:150px}#hudM{bottom:auto;top:128px;right:12px;width:112px}
+  #coach{top:66px;max-width:calc(100vw - 24px);font-size:15px;padding:7px 13px}#toast{top:290px}
+  [data-view=cockpit] #hudF{display:none}
+}
+@media (max-width:1240px){#coach{top:74px;max-width:calc(100vw - 32px)}#toast{top:134px}}
+@media (max-width:760px){#coach{top:70px;max-width:calc(100vw - 24px);font-size:15px}#toast{top:128px}#bar{left:12px;right:12px;justify-content:space-between}#bar button{padding:0 9px;font-size:14px}#labP,#autoP{top:126px;left:12px;right:auto}#labP dl,#labP p{display:none}body:has(#autoP:not([hidden])) #labP,body:has(#autoP:not([hidden]),#labP:not([hidden])) #hudF{display:none}}
+@media (max-width:760px) and (pointer:fine){#hudF{width:172px}#hudM{width:132px}#status{left:200px;font-size:13px;padding:10px}#status dd{min-width:44px}}
+</style>
+<div id="thr" class="g hud touch" aria-label="Throttle"><i id="thrFill"></i><span>Power</span></div>
+<div id="tb" class="g hud touch"><button data-act="gear">Gear</button><button data-act="flapDown">Flaps down</button><button data-act="flapUp">Flaps up</button><button id="brakeB">Brakes</button></div>
+<div id="stick" class="g hud touch" aria-label="Control stick"><div id="nub"></div></div>
+
+<style>
+#menu{position:fixed;inset:0;display:flex;background:linear-gradient(90deg,rgba(5,11,18,.86),rgba(5,11,18,.62) 420px,rgba(5,11,18,0) 760px);overflow-y:auto}
+#menu>div{width:min(430px,100%);padding:clamp(22px,5vh,52px) 24px 28px clamp(24px,4vw,56px);margin:auto 0}
+h1{font-size:52px;line-height:1;margin:0 0 6px;font-weight:800;font-stretch:118%;letter-spacing:-.02em}
+#menu p{margin:0;color:var(--soft)}#menu h2{font-size:15px;font-weight:500;color:var(--soft);margin:20px 0 7px}
+.miss{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:20px}.miss button:last-child{grid-column:1/-1}
+.miss button{text-align:left;padding:11px 15px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.06)}.miss b{display:block;font-size:18px}.miss span{font-size:14px;color:var(--soft)}
+.miss button:hover,.seg button:hover{background:rgba(255,255,255,.14)}
+.miss [aria-pressed=true]{background:#fff;color:#08131f;border-color:#fff}.miss [aria-pressed=true] span{color:#3d4c5b}
+.seg{display:flex;border:1px solid var(--line);border-radius:12px;padding:3px;background:rgba(255,255,255,.05)}.seg button{flex:1;height:40px;border-radius:9px;font-size:15px;font-weight:500}.seg [aria-pressed=true]{background:#fff;color:#08131f}
+.go{display:flex;gap:9px;margin:22px 0 14px}.big{height:52px;padding:0 30px;border-radius:12px;background:var(--blue);color:#04121f;font-weight:700;font-size:18px}.big:hover{background:#79bcff}.alt{background:rgba(255,255,255,.13);color:#fff}.alt:hover{background:rgba(255,255,255,.24)}
+details{color:var(--soft);font-size:15px}summary{cursor:pointer;min-height:32px;color:#fff;font-weight:500}
+details dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:6px 0 10px}details dt{color:#fff;font-weight:600}details dd{margin:0}details label{display:flex;gap:9px;align-items:center;min-height:36px;cursor:pointer}
+#result{left:50%;top:50%;transform:translate(-50%,-50%);padding:24px 26px;width:min(400px,calc(100vw - 32px));background:rgba(9,14,20,.84)}#result h2{margin:0 0 4px;font-size:32px;line-height:1.05;font-weight:800}#result p{margin:0 0 8px;font-size:17px}#resTip{color:var(--soft)}#result .go{margin:16px 0 0}#result .big{padding:0 20px}
+#result{max-height:calc(100% - 32px);overflow-y:auto}#result:has(#review:not([hidden])){width:min(520px,calc(100vw - 32px))}#approachC{width:100%;display:block;margin-top:6px}#review h3{margin:8px 0 2px;font-size:15px;font-weight:600}#logT{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}#logT th,#logT td{text-align:left;padding:3px 6px 3px 0;font-weight:500}#logT th{color:var(--soft)}#logT tr:nth-child(2) td{font-weight:700}
+#replayEnd{display:none;left:50%;bottom:22px;transform:translateX(-50%);height:46px;padding:0 22px;font-weight:600}.replay #replayEnd{display:block}.replay .hud{opacity:0;pointer-events:none}
+</style>
+<div id="menu"><div>
+  <h1>Flightlab</h1>
+  <p>Fly a twin-engine airliner around a mountain island.</p>
+  <div class="miss">
+    <button data-mission="takeoff"><b>Takeoff</b><span>Lined up on runway 36</span></button>
+    <button data-mission="landing"><b>Landing</b><span>Four nautical miles out</span></button>
+    <button data-mission="storm"><b>Storm landing</b><span>Rain and rough air</span></button>
+    <button data-mission="course"><b>Sky course</b><span>Race through 12 gates</span></button>
+    <button data-mission="free"><b>Free flight</b><span>In the air over the coast, go anywhere</span></button>
+  </div>
+  <h2>Time of day</h2>
+  <div class="seg"><button data-time="day">Day</button><button data-time="sunset">Sunset</button><button data-time="night">Night</button></div>
+  <h2>Weather</h2>
+  <div class="seg"><button data-weather="clear">Clear</button><button data-weather="cloudy">Cloudy</button><button data-weather="fog">Fog</button><button data-weather="storm">Storm</button></div>
+  <div class="go"><button id="go" class="big" disabled>Fly</button><button id="resume" class="big alt" hidden>Resume</button><button data-act="full" class="big alt">Full screen</button></div>
+  <details>
+    <summary>Controls</summary>
+    <dl><dt>W, S</dt><dd>Throttle up, down</dd><dt>↑ ↓</dt><dd>Nose up, down</dd><dt>← →</dt><dd>Bank, and steer on the ground</dd><dt>A, D</dt><dd>Rudder</dd><dt>G</dt><dd>Landing gear</dd><dt>F, V</dt><dd>Flaps down, up</dd><dt>B</dt><dd>Wheel brakes and reverse thrust</dd><dt>Space</dt><dd>Speed brakes</dd><dt>C, 1 to 6</dt><dd>Change camera. Drag to look around</dd><dt>Z</dt><dd>Autopilot</dd><dt>L</dt><dd>Flight Lab: forces and airflow</dd><dt>H</dt><dd>Hide the display for recording</dd><dt>M</dt><dd>Sound</dd><dt>R, P</dt><dd>Restart, pause</dd></dl>
+    <label><input type="checkbox" id="invert">Pull back to climb (↓ raises the nose, like a real stick)</label>
+  </details>
+  <p style="font-size:13px;margin-top:10px">An educational simulation with simplified physics, not flight training.</p>
+</div></div>
+<button id="replayEnd" class="g">End replay</button>
+<section id="result" class="g" hidden><h2 id="resH"></h2><p id="resP"></p><p id="resTip"></p><div id="review" hidden><canvas id="approachC" width="700" height="230" aria-label="Your approach path compared with the ideal path"></canvas><h3>Your recent landings</h3><table id="logT"></table></div><div class="go"><button id="again" class="big">Fly again</button><button id="replayB" class="big alt">Replay</button><button id="resMenu" class="big alt">Menu</button></div></section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="src/world.js"></script>
+<script src="src/flight.js"></script>
+<script src="src/course.js"></script>
+<script src="src/aircraft.js"></script>
+<script src="src/sim.js"></script>
+</body>
+</html>

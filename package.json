@@ -1,0 +1,16 @@
+{
+  "name": "flightlab",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A browser flight simulator with a mountain island, a working flight deck and live aerodynamics.",
+  "scripts": {
+    "start": "npx --yes serve@14 .",
+    "test": "node --test test/flight.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "three": "0.128.0"
+  }
+}
