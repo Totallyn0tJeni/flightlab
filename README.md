@@ -2,6 +2,8 @@
 
 A flight simulator that runs in the browser. Fly a twin-engine airliner around a mountain island, from a working flight deck or from outside, and see the forces that keep it in the air.
 
+**[Fly it in your browser](https://flightlab-mu.vercel.app/)**
+
 ![Flying over the city toward the mountains](docs/course.jpg)
 
 | Flight deck | Sunset approach | Night over the city |
