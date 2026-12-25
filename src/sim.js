@@ -29,7 +29,7 @@ const deck = Aircraft.buildCockpit(dispT);
 // reflections come from a small copy of the sky with dark ground under it
 const envScene = new THREE.Scene(); { const s = World.sky.clone(); envScene.add(s); }
 const envGround = new THREE.Mesh(new THREE.SphereGeometry(8, 24, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), new THREE.MeshBasicMaterial({ side: THREE.BackSide, toneMapped: false })); envScene.add(envGround);
-const pmrem = new THREE.PMREMGenerator(renderer); let envRT = null, look = { time: 'day', weather: 'clear' }, wx = WEATHER.clear;
+let pmrem = null, envRT = null, look = { time: 'day', weather: 'clear' }, wx = WEATHER.clear;
 function setAtmosphere(time, weather) {
   look = { time, weather }; const { t, w } = World.setAtmosphere(time, weather); wx = w; windBase = w.wind; gustK = w.gust;
   const sc = U.sunCol.value, m = Math.max(sc.r, sc.g, sc.b, 1e-4); sunL.color.setRGB(sc.r / m, sc.g / m, sc.b / m); sunL.intensity = m;
@@ -301,6 +301,31 @@ const Sound = { muted: false, c: null,
   chime() { const c = this.c; if (!c || this.muted) return; [660, 990].forEach((f, i) => { const o = c.createOscillator(), g = c.createGain(), t = c.currentTime + i * .09; o.frequency.value = f; g.gain.setValueAtTime(.16, t); g.gain.exponentialRampToValueAtTime(.001, t + .5); o.connect(g).connect(this.out); o.start(t); o.stop(t + .5); }); },
   thump(v) { this.burst(120, .7, 2.4 * v); }, screech() { this.burst(2300, .35, .35, 'bandpass'); }, clunk() { this.burst(240, .25, .8); }, thunder() { this.burst(110, 3.2, 1.8); }, mute(m) { this.muted = m; } };
 
+// ================================================================ preparing shaders
+// Three.js r128 asks the graphics card for each shader's result as soon as it has sent it, which freezes the page until
+// that shader is built. This sends them all first, waits without blocking, then fills in the answers Three.js needed.
+// `send` makes Three.js build the shaders and returns the materials it used.
+async function prepareShaders(send) {
+  const gl = renderer.getContext(), done = gl.getExtension('KHR_parallel_shader_compile'); if (!done) { if (!pmrem) send(); return; } // older browsers build the rest as they draw
+  const before = new Set(renderer.info.programs), ask = gl.getProgramParameter; let materials;
+  renderer.debug.checkShaderErrors = false; gl.getProgramParameter = (p, what) => what === gl.ACTIVE_UNIFORMS ? 0 : ask.call(gl, p, what);
+  try { materials = send(); } finally { delete gl.getProgramParameter; renderer.debug.checkShaderErrors = true; }
+  const sent = renderer.info.programs.filter(p => !before.has(p));
+  for (const p of sent) p.usedTimes++; // keep them when their materials are reset below
+  const giveUp = performance.now() + 15000;
+  while (performance.now() < giveUp && !sent.every(p => gl.getProgramParameter(p.program, done.COMPLETION_STATUS_KHR))) await new Promise(r => setTimeout(r, 16));
+  for (const p of sent) {
+    if (!gl.getProgramParameter(p.program, gl.LINK_STATUS)) console.error('Shader failed to build:', p.name, gl.getProgramInfoLog(p.program));
+    const list = p.getUniforms(), full = new list.constructor(gl, p.program); list.seq = full.seq; list.map = full.map;
+  }
+  for (const m of materials) m.dispose(); // forget the empty answers; the next draw finds the finished shaders
+}
+function compileScenes() {
+  const used = new Set(); renderer.compile(scene, cam); renderer.compile(deck.scene, deckCam);
+  for (const s of [scene, deck.scene]) s.traverse(o => { for (const m of [o.material || []].flat()) used.add(m); });
+  return used;
+}
+
 // ================================================================ frame loop
 let flashT = 9, uiT = 0, slowT = 0, dpr = Math.min(devicePixelRatio || 1, 2), avg = 16, calm = 0;
 function resize() { const w = innerWidth, h = innerHeight; renderer.setPixelRatio(dpr); renderer.setSize(w, h); cam.aspect = deckCam.aspect = w / h; World.vh.value = h * dpr; for (const id of ['hudF', 'hudM']) { const c = $(id), r = Math.round((c.clientWidth || 200) * Math.min(2, devicePixelRatio || 1)); c.width = c.height = Math.max(200, r); } }
@@ -337,5 +362,10 @@ function frame(now) {
   if (!running) return; requestAnimationFrame(frame); const raw = now - last; last = now; const dt = Math.min(.05, raw / 1000); if (replay) stepReplay(dt); else if (flying && !paused) simulate(dt); render(dt); ui(dt); Sound.update(flying && !paused && (!S.crashed || !!replay));
   if (raw < 200) avg = lerp(avg, raw, .04); calm += dt; if (calm > 4 && avg > 27 && dpr > .75) { dpr = Math.max(.75, dpr * .82); calm = 0; avg = 20; resize(); } // lower the resolution if the computer is struggling
 }
-resize(); setAtmosphere('day', 'clear'); start('takeoff'); setView('orbit'); blend = 1; syncButtons(); $('load').remove(); $('menu').hidden = false; $('go').disabled = false;
-document.fonts?.ready.then(() => 0); requestAnimationFrame(frame);
+async function boot() {
+  $('menu').inert = true; resize(); await prepareShaders(() => { pmrem = new THREE.PMREMGenerator(renderer); return [pmrem._blurMaterial]; });
+  setAtmosphere('day', 'clear'); start('takeoff'); setView('orbit'); blend = 1; syncButtons(); await prepareShaders(compileScenes);
+  render(0); await new Promise(r => setTimeout(r, 50)); // draw once behind the loading screen, so the menu responds as soon as it shows
+  $('load').remove(); $('menu').hidden = false; $('go').disabled = false; $('menu').inert = false; last = performance.now(); requestAnimationFrame(frame);
+}
+document.fonts?.ready.then(() => 0); boot();
